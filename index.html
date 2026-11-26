@@ -171,6 +171,8 @@
       if (hasText && !del.dataset.confirm) { del.dataset.confirm = "1"; del.textContent = "한 번 더 누르면 삭제"; setTimeout(() => { delete del.dataset.confirm; del.textContent = "삭제"; }, 3000); return; }
       it.remove(); renumber(); changed(); return;
     }
+    const link = e.target.closest(".file-chip a");
+    if (link && ONLINE) { e.preventDefault(); openFile(link.closest(".file-chip")); return; }
     const rmf = e.target.closest(".rm-file");
     if (rmf) { rmf.closest(".file-chip").remove(); changed(); return; }
   });
@@ -209,6 +211,24 @@
       o.files = [...el.querySelectorAll(".file-chip")].map((c) => ({ name: c.dataset.name, url: c.dataset.url, id: c.dataset.id }));
       return o;
     });
+  }
+
+  // 우리 팀 파일 열기: 팀명·비밀번호로 확인받아 받아 온 뒤 새 창(PDF·사진) 또는 내려받기
+  async function openFile(chip) {
+    const name = chip.dataset.name, id = chip.dataset.id;
+    const viewable = /\.(pdf|png|jpe?g|gif|webp|txt)$/i.test(name);
+    const win = viewable ? window.open("", "_blank") : null;
+    if (win) win.document.write("<p style='font-family:sans-serif;padding:24px'>파일을 여는 중…</p>");
+    try {
+      const res = await fetch(URL_ + "?action=file&team=" + encodeURIComponent(team) + "&pin=" + encodeURIComponent(pin) + "&id=" + encodeURIComponent(id)).then((r) => r.json());
+      if (!res.ok) { if (win) win.close(); setStatus(res.error || "파일을 열 수 없어요", "err"); return; }
+      const bin = atob(res.data), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: res.mime || "application/octet-stream" }));
+      if (win) win.location.href = url;
+      else { const a = document.createElement("a"); a.href = url; a.download = res.name || name; document.body.appendChild(a); a.click(); a.remove(); }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) { if (win) win.close(); setStatus("파일을 열 수 없어요. 인터넷 연결을 확인하세요.", "err"); }
   }
 
   $("planForm").addEventListener("change", async (e) => {
