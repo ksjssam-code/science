@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDGs 소논문 탐구계획서</title>
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="plan-data.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <div>
+      <div class="eyebrow">덕장중학교 과학동아리 · SDGs 융합과학 연구</div>
+      <h1>소논문 탐구계획서</h1>
+    </div>
+    <div class="status" id="status" aria-live="polite"></div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tab-resources" data-tab="resources" type="button">1. 참고 자료</button>
+    <button class="tab" role="tab" id="tab-write" data-tab="write" type="button">2. 탐구계획서 작성</button>
+  </nav>
+</header>
+
+<!-- ===== 탭 1: 참고 자료 ===== -->
+<section class="panel" id="panel-resources" role="tabpanel">
+  <div class="panel-inner">
+    <div class="panel-head">
+      <div>
+        <h2 class="big">주제를 찾는 11가지 방법</h2>
+        <p class="muted">자료를 눌러 살펴보고, 떠오른 질문을 메모해 두세요. 준비가 되면 <b>2. 탐구계획서 작성</b> 탭으로 넘어가세요.</p>
+      </div>
+      <a class="btn small" href="https://padlet.com/ksjssam/2026-2-2dductx4y3r5cozp" target="_blank" rel="noopener">패들렛 전체 보기 ↗</a>
+    </div>
+    <div class="res-grid" id="resGrid"></div>
+    <div class="next-row"><button class="btn primary" type="button" data-goto="write">탐구계획서 작성하러 가기 →</button></div>
+  </div>
+</section>
+
+<!-- ===== 탭 2: 탐구계획서 작성 ===== -->
+<section class="panel hidden" id="panel-write" role="tabpanel">
+  <div class="login" id="login">
+    <div class="login-card">
+      <h2>우리 팀 계획서 열기</h2>
+      <p class="muted">처음이면 팀명과 비밀번호 4자리를 정해 입력하세요. 다음부터는 같은 팀명과 비밀번호로 이어서 쓸 수 있어요.</p>
+      <form id="loginForm" autocomplete="off">
+        <label>팀명<input id="teamInput" maxlength="30" placeholder="예: 2-3 초록지구" required></label>
+        <label>비밀번호(숫자 4자리)<input id="pinInput" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="••••" required></label>
+        <button type="submit" class="btn primary">시작하기</button>
+        <p class="error" id="loginError"></p>
+      </form>
+    </div>
+  </div>
+
+  <div class="write hidden" id="app">
+    <div class="team-bar">
+      <div><span class="muted">팀</span> <strong id="teamName"></strong></div>
+      <div class="progress-wrap" title="필수 항목 작성률">
+        <div class="progress"><div class="bar" id="progBar"></div></div>
+        <span id="progText">0%</span>
+      </div>
+      <button class="btn ghost small" id="logoutBtn" type="button">다른 팀으로</button>
+    </div>
+
+    <div class="feedback hidden" id="feedbackBox">
+      <div class="fb-title">선생님 피드백</div>
+      <div id="feedbackText"></div>
+    </div>
+
+    <div class="conflict hidden" id="conflictBox">
+      다른 기기에서 이 팀 계획서가 먼저 저장되었어요. 한 팀에서 동시에 쓰면 내용이 섞일 수 있어요.
+      <div class="row">
+        <button class="btn small" id="takeServer" type="button">저장된 내용 불러오기</button>
+        <button class="btn small ghost" id="keepMine" type="button">지금 내 화면 내용으로 저장</button>
+      </div>
+    </div>
+
+    <p class="intro">각 항목의 <b>안내</b>와 <b>예시</b>를 읽고 우리 팀의 내용을 적으세요. 최대한 자세하게, 분량 제한은 없어요. 쓰는 내용은 자동으로 저장돼요. <b>관련 자료</b> 버튼을 누르면 그 자리에서 참고 자료 링크가 열려요.</p>
+
+    <form id="planForm"></form>
+
+    <div class="submit-row">
+      <label class="check"><input type="checkbox" id="doneCheck"> 작성을 마쳤어요 (선생님께 완료로 표시)</label>
+      <button class="btn primary" id="saveNow" type="button">지금 저장</button>
+    </div>
+  </div>
+</section>
+
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  const URL_ = (window.SCRIPT_URL || "").trim();
+  const ONLINE = URL_.length > 0;
+  const MAX_MB = 10;
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+    sget(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+    sset(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} },
+    sdel(k) { try { sessionStorage.removeItem(k); } catch (e) {} }
+  };
+  const clientId = store.get("sdgs_client") || (Math.random().toString(36).slice(2) + Date.now().toString(36));
+  store.set("sdgs_client", clientId);
+
+  let team = "", pin = "", data = {}, serverUpdated = 0, saveTimer = null, dirty = false, saving = false, pendingServer = null;
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const safeUrl = (u) => /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : "";
+
+  // ---------- 탭 ----------
+  function showTab(name) {
+    ["resources", "write"].forEach((t) => {
+      $("panel-" + t).classList.toggle("hidden", t !== name);
+      $("tab-" + t).setAttribute("aria-selected", t === name ? "true" : "false");
+    });
+    if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+    window.scrollTo(0, 0);
+  }
+  document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+  document.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.goto)));
+  window.addEventListener("hashchange", () => showTab(location.hash === "#write" ? "write" : "resources"));
+
+  // ---------- 탭 1: 참고 자료 ----------
+  const linkList = (r) => r.links.map((l) => `<a class="res-link" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)} <span aria-hidden="true">↗</span></a>`).join("");
+  $("resGrid").innerHTML = RESOURCES.map((r) => `
+    <article class="res-card">
+      <div class="res-top"><span class="num">${r.no}</span><h3>${esc(r.title)}</h3></div>
+      <p class="tip">${esc(r.tip)}</p>
+      <div class="res-links">${linkList(r)}</div>
+    </article>`).join("");
+
+  // ---------- 탭 2: 양식 ----------
+  function renderForm() {
+    $("planForm").innerHTML = PLAN_SECTIONS.map((s, i) => `
+      <fieldset class="card ${s.optional ? "optional" : ""}" id="sec-${s.id}">
+        <legend><span class="secno">${i + 1}</span>${esc(s.title)}</legend>
+        <p class="guide"><b>안내</b> ${esc(s.guide)}</p>
+        ${s.example ? `<details class="example"><summary>예시 보기</summary><pre>${esc(s.example)}</pre></details>` : ""}
+        ${s.resources.length ? `<div class="chips">관련 자료 ${s.resources.map((n) => `<button type="button" class="chip" data-res="${n}" aria-expanded="false">${n}. ${esc(RESOURCES[n - 1].title.split(" – ")[0])}</button>`).join("")}</div><div class="res-pop hidden"></div>` : ""}
+        <div class="fields ${s.id.startsWith("hyp") ? "grid" : ""}">
+          ${s.fields.map(field).join("")}
+        </div>
+      </fieldset>`).join("");
+  }
+  function field(f) {
+    if (f.type === "select") return `<label>${esc(f.label)}<select name="${f.key}"><option value="">목표를 고르세요</option>${SDG_GOALS.map((g) => `<option>${esc(g)}</option>`).join("")}</select></label>`;
+    if (f.type === "area") return `<label class="full">${esc(f.label)}<textarea name="${f.key}" rows="${f.rows || 4}"></textarea></label>`;
+    if (f.type === "items") return `<div class="full items" data-items="${f.key}"><div class="item-list"></div><button type="button" class="btn small add-item">+ 선행 연구 추가</button></div>`;
+    return `<label>${esc(f.label)}<input name="${f.key}" type="text"></label>`;
+  }
+
+  // 관련 자료 펼치기 (작성 화면 안에서 바로)
+  $("planForm").addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (chip) {
+      const card = chip.closest(".card"), pop = card.querySelector(".res-pop");
+      const wasOpen = chip.getAttribute("aria-expanded") === "true";
+      card.querySelectorAll(".chip").forEach((c) => c.setAttribute("aria-expanded", "false"));
+      if (wasOpen) { pop.classList.add("hidden"); return; }
+      const r = RESOURCES[+chip.dataset.res - 1];
+      chip.setAttribute("aria-expanded", "true");
+      pop.innerHTML = `<div class="pop-title">${r.no}. ${esc(r.title)}</div><p class="tip">${esc(r.tip)}</p><div class="res-links">${linkList(r)}</div>`;
+      pop.classList.remove("hidden");
+      return;
+    }
+    if (e.target.closest(".add-item")) { addItem({}); changed(); return; }
+    const del = e.target.closest(".del-item");
+    if (del) {
+      const it = del.closest(".item");
+      const hasText = [...it.querySelectorAll("input[data-f],textarea[data-f]")].some((x) => x.value.trim());
+      if (hasText && !del.dataset.confirm) { del.dataset.confirm = "1"; del.textContent = "한 번 더 누르면 삭제"; setTimeout(() => { delete del.dataset.confirm; del.textContent = "삭제"; }, 3000); return; }
+      it.remove(); renumber(); changed(); return;
+    }
+    const rmf = e.target.closest(".rm-file");
+    if (rmf) { rmf.closest(".file-chip").remove(); changed(); return; }
+  });
+
+  // ---------- 선행 연구 항목 ----------
+  function itemHtml(it) {
+    return `<div class="item">
+      <div class="item-head"><strong class="item-no"></strong><button type="button" class="btn ghost small del-item">삭제</button></div>
+      <div class="fields grid">
+        <label>제목<input data-f="title" value="${esc(it.title || "")}"></label>
+        <label>출처 (저자·기관·연도)<input data-f="source" value="${esc(it.source || "")}"></label>
+        <label class="full">링크 (주소 붙여 넣기)<input data-f="url" type="url" placeholder="https://" value="${esc(it.url || "")}"></label>
+        <label class="full">핵심 내용 (누가, 무엇을, 어떻게 했고, 무엇을 알아냈는지)<textarea data-f="summary" rows="3">${esc(it.summary || "")}</textarea></label>
+      </div>
+      <div class="file-row">
+        <div class="file-list">${(it.files || []).map(fileChip).join("")}</div>
+        <label class="btn small upload-btn">파일 올리기<input type="file" class="file-input" hidden></label>
+        <span class="small muted up-msg">${ONLINE ? "최대 " + MAX_MB + "MB · 선생님 드라이브의 우리 팀 폴더에 저장돼요" : "파일 올리기는 서버를 연결한 뒤에 쓸 수 있어요"}</span>
+      </div>
+    </div>`;
+  }
+  function fileChip(f) {
+    const u = safeUrl(f.url);
+    return `<span class="file-chip" data-name="${esc(f.name)}" data-url="${esc(u)}" data-id="${esc(f.id || "")}">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(f.name)}</a>` : esc(f.name)}<button type="button" class="rm-file" aria-label="첨부 빼기">×</button></span>`;
+  }
+  function addItem(it) {
+    const list = document.querySelector('[data-items="prior_items"] .item-list');
+    list.insertAdjacentHTML("beforeend", itemHtml(it));
+    renumber();
+  }
+  function renumber() { document.querySelectorAll(".item .item-no").forEach((n, i) => n.textContent = "선행 연구 " + (i + 1)); }
+  function readItems() {
+    return [...document.querySelectorAll('[data-items="prior_items"] .item')].map((el) => {
+      const o = {};
+      el.querySelectorAll("[data-f]").forEach((x) => o[x.dataset.f] = x.value);
+      o.files = [...el.querySelectorAll(".file-chip")].map((c) => ({ name: c.dataset.name, url: c.dataset.url, id: c.dataset.id }));
+      return o;
+    });
+  }
+
+  $("planForm").addEventListener("change", async (e) => {
+    if (!e.target.classList.contains("file-input")) return;
+    const input = e.target, file = input.files[0], itemEl = input.closest(".item"), msg = itemEl.querySelector(".up-msg");
+    input.value = "";
+    if (!file) return;
+    if (!ONLINE) { msg.textContent = "서버가 연결되지 않아 파일을 올릴 수 없어요."; return; }
+    if (file.size > MAX_MB * 1024 * 1024) { msg.textContent = MAX_MB + "MB보다 큰 파일은 올릴 수 없어요. 링크로 붙여 주세요."; return; }
+    msg.textContent = "올리는 중… (" + file.name + ")";
+    try {
+      const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(file); });
+      const res = await fetch(URL_, { method: "POST", body: JSON.stringify({ action: "upload", team, pin, name: file.name, mime: file.type || "application/octet-stream", data: b64 }) }).then((r) => r.json());
+      if (!res.ok) { msg.textContent = res.error || "올리지 못했어요."; return; }
+      itemEl.querySelector(".file-list").insertAdjacentHTML("beforeend", fileChip(res));
+      msg.textContent = "올림 · 선생님 드라이브 '" + team + "' 폴더에 저장됨";
+      changed();
+    } catch (err) { msg.textContent = "올리지 못했어요. 인터넷 연결을 확인하세요."; }
+  });
+
+  // ---------- 채우기/읽기 ----------
+  function fillForm() {
+    [...$("planForm").elements].forEach((el) => { if (el.name) el.value = data[el.name] || ""; });
+    const list = document.querySelector('[data-items="prior_items"] .item-list');
+    list.innerHTML = "";
+    let items = Array.isArray(data.prior_items) ? data.prior_items : [];
+    if (!items.length && data.prior) items = [{ summary: data.prior }]; // 예전 형식 옮기기
+    if (!items.length) items = [{}];
+    items.forEach(addItem);
+    $("doneCheck").checked = !!data.__done;
+    autosize(); updateProgress();
+  }
+  function readForm() {
+    const out = {};
+    [...$("planForm").elements].forEach((el) => { if (el.name) out[el.name] = el.value; });
+    out.prior_items = readItems();
+    out.__done = $("doneCheck").checked;
+    return out;
+  }
+  function autosize() { document.querySelectorAll("textarea").forEach((t) => { t.style.height = "auto"; t.style.height = Math.max(t.scrollHeight, 48) + "px"; }); }
+  function updateProgress() { const p = progressOf(data); $("progBar").style.width = p + "%"; $("progText").textContent = p + "%"; }
+
+  // ---------- 저장 ----------
+  function setStatus(msg, kind) { const s = $("status"); s.textContent = msg; s.className = "status " + (kind || ""); }
+  const localKey = () => "sdgs_plan_" + team;
+  function changed() {
+    data = readForm(); updateProgress();
+    store.set(localKey(), JSON.stringify(data));
+    dirty = true; setStatus("입력 중…");
+    clearTimeout(saveTimer); saveTimer = setTimeout(() => save(false), 2500);
+  }
+  $("planForm").addEventListener("input", (e) => {
+    if (e.target.tagName === "TEXTAREA") { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; }
+    if (e.target.classList.contains("file-input")) return;
+    changed();
+  });
+  async function save(force) {
+    clearTimeout(saveTimer);
+    data = readForm(); store.set(localKey(), JSON.stringify(data));
+    if (!ONLINE) { dirty = false; setStatus("이 기기에 저장됨 (서버 미연결)", "warn"); return; }
+    if (saving) { saveTimer = setTimeout(() => save(force), 1000); return; }
+    saving = true; setStatus("저장 중…");
+    try {
+      const res = await fetch(URL_, { method: "POST", body: JSON.stringify({
+        action: "save", team, pin, clientId, base: serverUpdated, force: !!force,
+        data, labels: fieldLabels(), readable: readableOf(data), progress: progressOf(data) }) }).then((r) => r.json());
+      if (res.ok) {
+        serverUpdated = res.updated; dirty = false;
+        setStatus("저장됨 " + new Date(res.updated).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }), "ok");
+        $("conflictBox").classList.add("hidden");
+      } else if (res.conflict) { pendingServer = res; $("conflictBox").classList.remove("hidden"); setStatus("저장 보류", "warn"); }
+      else setStatus(res.error || "저장 실패", "err");
+    } catch (err) {
+      setStatus("인터넷 연결 확인! (이 기기에는 저장됨)", "err");
+      saveTimer = setTimeout(() => save(force), 10000);
+    } finally { saving = false; }
+  }
+  $("takeServer").onclick = () => { if (pendingServer) { data = pendingServer.data || {}; serverUpdated = pendingServer.updated; fillForm(); store.set(localKey(), JSON.stringify(data)); } $("conflictBox").classList.add("hidden"); setStatus("불러옴", "ok"); };
+  $("keepMine").onclick = () => save(true);
+  $("saveNow").onclick = () => save(false);
+  $("doneCheck").onchange = () => { data = readForm(); dirty = true; updateProgress(); save(false); };
+  window.addEventListener("beforeunload", (e) => { if (dirty && ONLINE) { e.preventDefault(); e.returnValue = ""; } });
+
+  // ---------- 입장 ----------
+  async function enter(t, p) {
+    $("loginError").textContent = "";
+    team = t; pin = p; dirty = false;
+    let local = {};
+    try { local = JSON.parse(store.get("sdgs_plan_" + t) || "{}"); } catch (e) {}
+    if (ONLINE) {
+      setStatus("불러오는 중…");
+      try {
+        const res = await fetch(URL_ + "?action=get&team=" + encodeURIComponent(t) + "&pin=" + encodeURIComponent(p)).then((r) => r.json());
+        if (!res.ok) { $("loginError").textContent = res.error || "불러오지 못했어요."; setStatus(""); return; }
+        data = res.exists ? (res.data || {}) : local;
+        serverUpdated = res.updated || 0;
+        showFeedback(res.feedback);
+        setStatus(res.exists ? "불러옴" : "새 계획서", "ok");
+        if (!res.exists) dirty = true;
+      } catch (e) { data = local; setStatus("서버에 연결할 수 없어 이 기기 내용으로 열었어요", "err"); }
+    } else { data = local; setStatus("이 기기에 저장됨 (서버 미연결)", "warn"); }
+    store.sset("sdgs_team", JSON.stringify({ t, p }));
+    $("teamName").textContent = t;
+    $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+    fillForm();
+    if (ONLINE && dirty) save(false);
+  }
+  function showFeedback(fb) {
+    if (fb && String(fb).trim()) { $("feedbackText").textContent = fb; $("feedbackBox").classList.remove("hidden"); }
+    else $("feedbackBox").classList.add("hidden");
+  }
+  setInterval(async () => {
+    if (!ONLINE || !team) return;
+    try { const res = await fetch(URL_ + "?action=get&team=" + encodeURIComponent(team) + "&pin=" + encodeURIComponent(pin)).then((r) => r.json()); if (res.ok) showFeedback(res.feedback); } catch (e) {}
+  }, 60000);
+
+  $("loginForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const t = $("teamInput").value.trim(), p = $("pinInput").value.trim();
+    if (!/^\d{4}$/.test(p)) { $("loginError").textContent = "비밀번호는 숫자 4자리로 입력하세요."; return; }
+    enter(t, p);
+  });
+  $("logoutBtn").onclick = async () => { if (dirty) await save(false); store.sdel("sdgs_team"); location.hash = "#write"; location.reload(); };
+
+  renderForm();
+  showTab(location.hash === "#write" ? "write" : "resources");
+  try { const s = JSON.parse(store.sget("sdgs_team") || "null"); if (s) enter(s.t, s.p); } catch (e) {}
+}
+</script>
+</body>
+</html>

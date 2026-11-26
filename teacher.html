@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>교사용 · 탐구계획서 실시간 보기</title>
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="plan-data.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <div>
+      <div class="eyebrow">교사용</div>
+      <h1>팀별 탐구계획서 실시간 보기</h1>
+    </div>
+    <div class="status" id="status"></div>
+  </div>
+</header>
+
+<section class="login" id="login">
+  <div class="login-card">
+    <h2>교사 비밀번호</h2>
+    <p class="muted">Apps Script(Code.gs)의 TEACHER_KEY에 정한 비밀번호를 입력하세요.</p>
+    <form id="keyForm">
+      <label>비밀번호<input id="keyInput" type="password" required></label>
+      <button class="btn primary" type="submit">열기</button>
+      <p class="error" id="keyError"></p>
+    </form>
+  </div>
+</section>
+
+<div class="t-wrap hidden" id="board">
+  <div class="t-toolbar">
+    <strong id="summary"></strong>
+    <span class="spacer"></span>
+    <label class="check small" style="font-weight:400"><input type="checkbox" id="autoRef" checked> 15초마다 새로고침</label>
+    <button class="btn small" id="refresh" type="button">지금 새로고침</button>
+  </div>
+  <div class="t-grid" id="grid"></div>
+
+  <div class="t-detail hidden" id="detail">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <h2 id="dName"></h2>
+      <button class="btn small ghost" id="closeDetail" type="button">닫기</button>
+    </div>
+    <div class="muted small" id="dMeta"></div>
+    <div id="dBody"></div>
+    <h3>선생님 피드백 (학생 화면 위쪽에 보여요)</h3>
+    <textarea id="fbInput" rows="4" placeholder="예: 가설 1의 통제변인을 더 구체적으로 적어 보세요."></textarea>
+    <div style="margin-top:8px;display:flex;gap:8px;align-items:center">
+      <button class="btn primary small" id="fbSave" type="button">피드백 저장</button>
+      <span class="small muted" id="fbStatus"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const URL_ = (window.SCRIPT_URL || "").trim();
+  let key = sessionStorage.getItem("sdgs_tkey") || "";
+  let plans = [], openTeam = null, timer = null;
+
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+  function ago(ms) {
+    if (!ms) return "-";
+    const s = Math.round((Date.now() - ms) / 1000);
+    if (s < 60) return "방금";
+    if (s < 3600) return Math.floor(s / 60) + "분 전";
+    if (s < 86400) return Math.floor(s / 3600) + "시간 전";
+    return new Date(ms).toLocaleDateString("ko-KR");
+  }
+  function setStatus(m, k) { $("status").textContent = m; $("status").className = "status " + (k || ""); }
+
+  async function load() {
+    if (!URL_) { $("keyError").textContent = "config.js에 SCRIPT_URL이 아직 없어요. README의 설정 순서를 따라 주세요."; return false; }
+    try {
+      const res = await fetch(URL_ + "?action=list&key=" + encodeURIComponent(key)).then((r) => r.json());
+      if (!res.ok) { $("keyError").textContent = res.error || "불러오지 못했어요."; return false; }
+      plans = res.plans.sort((a, b) => b.updated - a.updated);
+      render();
+      setStatus("갱신 " + new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }), "ok");
+      return true;
+    } catch (e) { setStatus("연결 실패", "err"); $("keyError").textContent = "서버에 연결할 수 없어요."; return false; }
+  }
+
+  function render() {
+    const done = plans.filter((p) => p.data && p.data.__done).length;
+    const avg = plans.length ? Math.round(plans.reduce((a, p) => a + (p.progress || 0), 0) / plans.length) : 0;
+    $("summary").textContent = `${plans.length}팀 · 평균 작성률 ${avg}% · 완료 ${done}팀`;
+    $("grid").innerHTML = plans.length ? plans.map((p) => {
+      const live = Date.now() - p.updated < 120000;
+      const badge = p.data && p.data.__done ? '<span class="badge done">완료</span>' : live ? '<span class="badge live">작성 중</span>' : "";
+      return `<button class="t-card" data-team="${esc(p.team)}" type="button">
+        <div style="display:flex;justify-content:space-between;gap:8px"><span class="name">${esc(p.team)}</span>${badge}</div>
+        <div class="ttl">${esc((p.data && p.data.title) || "제목 미정")}</div>
+        <div class="progress" style="width:100%"><div class="bar" style="width:${p.progress || 0}%"></div></div>
+        <div class="meta"><span>${p.progress || 0}%</span><span>${ago(p.updated)}</span></div>
+      </button>`;
+    }).join("") : '<p class="muted">아직 저장된 계획서가 없어요. 학생들에게 웹앱 주소를 안내해 주세요.</p>';
+    $("grid").querySelectorAll(".t-card").forEach((b) => b.onclick = () => openDetail(b.dataset.team));
+    if (openTeam) openDetail(openTeam, true);
+  }
+
+  function openDetail(team, keepScroll) {
+    const p = plans.find((x) => x.team === team);
+    if (!p) return;
+    const typing = document.activeElement === $("fbInput");
+    openTeam = team;
+    const d = p.data || {};
+    $("dName").textContent = team + ((d.title) ? " · " + d.title : "");
+    $("dMeta").textContent = `작성률 ${p.progress || 0}% · 마지막 저장 ${p.updated ? new Date(p.updated).toLocaleString("ko-KR") : "-"}`;
+    $("dBody").innerHTML = PLAN_SECTIONS.map((s, i) => `
+      <h3>${i + 1}. ${esc(s.title)}</h3>
+      ${s.fields.map((f) => {
+        if (f.type === "items") return `<div class="lbl">${esc(f.label)}</div>` + itemsHtml(d[f.key], d.prior);
+        const v = String(d[f.key] || "").trim();
+        return `<div class="lbl">${esc(f.label)}</div><div class="ans ${v ? "" : "empty"}">${v ? esc(v) : "아직 작성하지 않음"}</div>`;
+      }).join("")}`).join("");
+    if (!typing) $("fbInput").value = p.feedback || "";
+    $("detail").classList.remove("hidden");
+    if (!keepScroll) $("detail").scrollIntoView({ behavior: "smooth" });
+  }
+
+  function safeUrl(u) { return /^https?:\/\//i.test(String(u || "").trim()) ? String(u).trim() : ""; }
+  function itemsHtml(items, legacy) {
+    if (!Array.isArray(items)) items = legacy ? [{ summary: legacy }] : [];
+    items = items.filter((it) => it && (it.title || it.source || it.url || it.summary || (it.files && it.files.length)));
+    if (!items.length) return '<div class="ans empty">아직 작성하지 않음</div>';
+    return items.map((it, i) => {
+      const u = safeUrl(it.url);
+      const files = (it.files || []).map((f) => { const fu = safeUrl(f.url); return fu ? `<a href="${esc(fu)}" target="_blank" rel="noopener">${esc(f.name)}</a>` : esc(f.name); }).join(" · ");
+      return `<div class="ans"><b>${i + 1}. ${esc(it.title || "(제목 없음)")}</b>${it.source ? " / " + esc(it.source) : ""}
+${it.summary ? esc(it.summary) + "\n" : ""}${u ? `링크: <a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>\n` : ""}${files ? "첨부: " + files : ""}</div>`;
+    }).join("");
+  }
+
+  $("closeDetail").onclick = () => { openTeam = null; $("detail").classList.add("hidden"); };
+  $("fbSave").onclick = async () => {
+    if (!openTeam) return;
+    $("fbStatus").textContent = "저장 중…";
+    try {
+      const res = await fetch(URL_, { method: "POST", body: JSON.stringify({ action: "feedback", key, team: openTeam, feedback: $("fbInput").value }) }).then((r) => r.json());
+      $("fbStatus").textContent = res.ok ? "저장됨 · 학생 화면에 1분 안에 보여요" : (res.error || "실패");
+      if (res.ok) { const p = plans.find((x) => x.team === openTeam); if (p) p.feedback = $("fbInput").value; }
+    } catch (e) { $("fbStatus").textContent = "연결 실패"; }
+  };
+  $("refresh").onclick = load;
+  function startTimer() { clearInterval(timer); timer = setInterval(() => { if ($("autoRef").checked) load(); }, 15000); }
+
+  async function enter() {
+    if (await load()) {
+      sessionStorage.setItem("sdgs_tkey", key);
+      $("login").classList.add("hidden"); $("board").classList.remove("hidden");
+      startTimer();
+    }
+  }
+  $("keyForm").addEventListener("submit", (e) => { e.preventDefault(); key = $("keyInput").value; $("keyError").textContent = ""; enter(); });
+  if (key) enter();
+})();
+</script>
+</body>
+</html>
